@@ -6,8 +6,9 @@ import qs.widgets
 
 // The island's calendar. A month at a time, with week numbers; days from the months
 // either side are shown faintly and can be picked too. Today is filled in, the picked
-// day ringed, and a dot marks days with events. Events are your calendars through khal,
-// kept in step with your Mac and phone (services/Events.qml).
+// day ringed; under each day, a dot when it has events, and a line for each one that runs
+// over several days (from its first day's dot to its last's). Events are your calendars
+// through khal, kept in step with your Mac and phone (services/Events.qml).
 //   ‹ ›, the scroll wheel        another month (or year, or years)
 //   the title                    months of the year, then years, to jump far
 //   today                        back to today
@@ -29,6 +30,16 @@ import qs.widgets
 //                                Click one to open it out (its whole title, place, notes
 //                                and link), again to close it; click its notes, or "add
 //                                notes", to change them. A ⌄ marks one with more to see.
+//   a dot, or an end of a line   drag it across the days (sideways, or down to the next
+//                                week) to make the event run over several days: the dot
+//                                draws out into a line as you go (a day with several: the
+//                                one opened in its list below, else its first; the label
+//                                by the pointer says which); drag a line's end back
+//                                to shorten it (onto its own day: one day again). A timed
+//                                one keeps its times: it starts on its first day at its
+//                                time and ends on its last at its. Over ‹ or › for another
+//                                month; Esc lets go of it. A repeating one asks: just that
+//                                day's, or all of them?
 //   undo                         after each change, for a few seconds (Ctrl+Z any time)
 // Changes show at once and go to your Mac and phone straight after (services/Events.qml).
 // Keys, once you've clicked in it: ←/→ a day, ↑/↓ a week, Page Up/Down a month, Home
@@ -58,7 +69,16 @@ FocusScope {
     property point dragPoint: Qt.point(0, 0) // the pointer, in this item
     property int flipBy: 0                   // over ‹ or ›: to another month in a moment
     property var landed: null                // the day something just landed on (it flashes)
-    property var asking: null                // a repeating one dropped: { event, from, to }
+    // a repeating one dropped or stretched: { kind: "move", event, from, to } or
+    // { kind: "span", event, from, first, last }
+    property var asking: null
+
+    // stretching an event over days: its dot, or an end of its line, being dragged.
+    // { event, id (its mark), from (the day it was grabbed on), anchor (the end that stays),
+    //   first, last (as it would be now), wasFirst, wasLast }, days as "yyyy-MM-dd"
+    property var stretch: null
+    property string hoverMark: ""            // the mark under the pointer (it's drawn larger)
+    property string hoverDay: ""             // the day under the pointer ("yyyy-MM-dd"; its hover box shows)
 
     // changing an event: its text in the field, and its calendar and repeat ("-": as is)
     property var changing: null
@@ -84,6 +104,9 @@ FocusScope {
     readonly property int cellHeight: 38
     readonly property int weekWidth: 30
     readonly property int rowHeight: 34              // an event in the list
+    // the boxes on a day (today, the picked day's ring, hover, ...): a little rounded, like
+    // the ends of the lines of events over several days, which run close by them
+    readonly property int dayRadius: 4
 
     implicitWidth: column.implicitWidth
     implicitHeight: column.implicitHeight
@@ -242,9 +265,222 @@ FocusScope {
         else if (sameDay(to, from))
             return;
         else if (e.repeat)
-            asking = { event: e, from: from, to: to };
+            asking = { kind: "move", event: e, from: from, to: to };
         else
             moveEvent(e, from, to, "one");
+    }
+
+    // a repeating one: just that day's ("one"), or all of it
+    function answer(scope) {
+        const a = asking;
+        if (a === null)
+            return;
+        if (a.kind === "span")
+            spanEvent(a.event, a.from, a.first, a.last, scope);
+        else
+            moveEvent(a.event, a.from, a.to, scope);
+    }
+
+    // ---------- stretching an event over days
+
+    // an event in the grid: which of them it is (the same on each of its days)
+    function markId(e, k) {
+        return (e.uid || e.title + "@" + k) + "|" + (e.first || k) + "|" + (e.last || k);
+    }
+
+    // its dot (or an end of its line) picked up on day `k`
+    function startStretch(e, k, scenePos) {
+        if (changing)
+            stopEditing();
+        expanded = "";
+        asking = null;
+        unfocus();                              // (Esc lets go of it)
+        const first = e.first || k, last = e.last || k;
+        // (grabbed on its first day, of several: that end moves; anywhere else, its last)
+        const anchor = k === first && first !== last ? last : first;
+        stretch = { event: e, id: markId(e, k), from: k, anchor: anchor, first: first, last: last,
+                    wasFirst: first, wasLast: last };
+        dragCancelled = false;
+        stretchTo(scenePos);
+    }
+
+    // (off the days, it stays as it was last; over ‹ or ›, another month in a moment)
+    function stretchTo(scenePos) {
+        if (stretch === null)
+            return;
+        dragPoint = mapFromItem(null, scenePos.x, scenePos.y);
+        flipBy = dragCancelled ? 0 : over(prevButton, scenePos) ? -1 : over(nextButton, scenePos) ? 1 : 0;
+        const d = dragCancelled ? null : dayAt(scenePos);
+        if (d === null)
+            return;
+        const k = Events.key(d), a = stretch.anchor;
+        const first = k < a ? k : a, last = k < a ? a : k;
+        if (first !== stretch.first || last !== stretch.last)
+            stretch = Object.assign({}, stretch, { first: first, last: last });
+    }
+
+    // (let go: called once the day's drag handler is done with its own signal)
+    function endStretch() {
+        const s = stretch;
+        stretch = null;
+        flipBy = 0;
+        if (s === null || dragCancelled || (s.first === s.wasFirst && s.last === s.wasLast))
+            return;
+        const from = Events.dateOf(s.from), first = Events.dateOf(s.first), last = Events.dateOf(s.last);
+        if (s.event.repeat)
+            asking = { kind: "span", event: s.event, from: from, first: first, last: last };
+        else
+            spanEvent(s.event, from, first, last, "all");
+    }
+
+    function spanEvent(e, from, first, last, scope) {
+        asking = null;
+        Events.span(e, from, first, last, scope);
+        undoable++;
+        tell("“" + e.title + "”: " + spanText(Events.key(first), Events.key(last)));
+    }
+
+    // "Wed 2 Dec", or "Wed 2 – Fri 4 Dec, 3 days" (days as "yyyy-MM-dd")
+    function spanText(f, l) {
+        const a = Events.dateOf(f), b = Events.dateOf(l);
+        if (f === l)
+            return Qt.formatDate(a, "ddd d MMM");
+        return Qt.formatDate(a, a.getMonth() === b.getMonth() ? "ddd d" : "ddd d MMM") + " – "
+             + Qt.formatDate(b, "ddd d MMM") + ", " + (Events.daysBetween(a, b) + 1) + " days";
+    }
+
+    // an event's time, in the day's list: "09:30–10:00", "all day"; one over several days,
+    // "from 14:00" (its first day), "until 15:00" (its last), else "day 2 of 3"
+    function whenText(e, day) {
+        const k = Events.key(day);
+        if (e.first && e.last && e.first !== e.last) {
+            if (!e.allDay && e.start && k === e.first)
+                return "from " + e.start;
+            if (!e.allDay && e.end && k === e.last)
+                return "until " + e.end;
+            const first = Events.dateOf(e.first);
+            return "day " + (Events.daysBetween(first, day) + 1) + " of " + (Events.daysBetween(first, Events.dateOf(e.last)) + 1);
+        }
+        return e.allDay ? "all day" : e.start ? e.start + (e.end ? "–" + e.end : "") : "continues";
+    }
+
+    // ---------- the marks under the days
+
+    // A line for each event over several days, from its first day's dot to its last's, in
+    // a lane of its own (the same one all along it, week by week: lanes are shared out
+    // afresh each week, so one squeezed out in one week still shows in the others); one dot
+    // for the day's other events, in the lowest lane free that day. The
+    // one being stretched: where it would be now. "yyyy-MM-dd" -> { lines: [{ mark, lane,
+    // starts, ends }], dots: [mark] (the one-day ones), dotLane, top (the highest lane
+    // used) }; a mark:
+    // { id, event, first, last }
+    readonly property var marks: layoutMarks(Events.byDay, gridStart, stretch)
+    readonly property int lanes: 3                  // (more don't fit under the day's number)
+
+    function layoutMarks(byDay, start, stretching) {
+        const from = Events.key(start), to = Events.key(Events.plusDays(start, 41));
+        const seen = {}, all = [];
+        for (const k in byDay)
+            for (const e of byDay[k]) {
+                const id = markId(e, k);
+                if (!seen[id]) {
+                    seen[id] = true;
+                    all.push({ id: id, event: e, first: e.first || k, last: e.last || k });
+                }
+            }
+        if (stretching !== null) {
+            const m = { id: stretching.id, event: stretching.event, first: stretching.first, last: stretching.last };
+            const i = all.findIndex(x => x.id === m.id);
+            if (i >= 0)
+                all[i] = m;
+            else
+                all.push(m);
+        }
+        const out = {};
+        const at = k => out[k] = out[k] ?? { lines: [], dots: [], dotLane: 0, top: -1 };
+        const long = all.filter(m => m.first !== m.last && m.last >= from && m.first <= to)
+                        .sort((a, b) => a.first.localeCompare(b.first) || b.last.localeCompare(a.last));
+        for (let week = 0; week < 6; week++) {
+            const weekFirst = Events.key(Events.plusDays(start, 7 * week)), weekLast = Events.key(Events.plusDays(start, 7 * week + 6));
+            const taken = [];       // (each lane's [first, last] this week)
+            // (the longest this week first: if one has to be left out, it's a short one)
+            const pieces = long.filter(m => m.last >= weekFirst && m.first <= weekLast).map(m => ({
+                mark: m, f: m.first < weekFirst ? weekFirst : m.first, l: m.last > weekLast ? weekLast : m.last
+            })).sort((a, b) => Events.daysBetween(Events.dateOf(b.f), Events.dateOf(b.l)) - Events.daysBetween(Events.dateOf(a.f), Events.dateOf(a.l))
+                               || a.f.localeCompare(b.f));
+            for (const { mark: m, f, l } of pieces) {
+                let lane = 0;
+                while ((taken[lane] ?? []).some(([a, b]) => f <= b && a <= l))
+                    lane++;
+                (taken[lane] = taken[lane] ?? []).push([f, l]);
+                for (let d = Events.dateOf(f); Events.key(d) <= l; d = Events.plusDays(d, 1)) {
+                    const k = Events.key(d);
+                    at(k).lines.push({ mark: m, lane: lane, starts: k === m.first, ends: k === m.last });
+                }
+            }
+        }
+        for (const m of all)
+            if (m.first === m.last && m.first >= from && m.first <= to)
+                at(m.first).dots.push(m);
+        for (const k in out) {
+            const day = out[k], used = day.lines.map(x => x.lane);
+            while (used.includes(day.dotLane))
+                day.dotLane++;
+            day.top = Math.max(-1, ...used, day.dots.length > 0 ? day.dotLane : -1);
+        }
+        return out;
+    }
+
+    // A day with a box on it now: today's square, the picked day's ring, or the hover box
+    // of the day under the pointer (not while an event's being dragged). Lines of events
+    // going on through it stop short of the box on both sides, their ends rounded there,
+    // so they pass behind it rather than through it.
+    function boxed(k) {
+        return k === Events.key(selected) || k === Events.key(date)
+            || (k === hoverDay && stretch === null && dragged === null);
+    }
+
+    // how far short of day `k` the line in the day next to it stops: 0 if `k` has no box
+    // (today's ring, around its square, sits just outside the day: further)
+    function gapBy(k) {
+        return !boxed(k) ? 0 : k === Events.key(selected) && k === Events.key(date) ? 4 : 2;
+    }
+
+    function laneY(lane) {
+        return cellHeight - 6 - Math.min(lane, lanes - 1) * 5;
+    }
+
+    // the one-day event a day's dot stretches when it's dragged: the one opened in the
+    // day's list, else the first (all day first, then by time); not one still being written
+    function dotEvent(k, dots) {
+        const able = dots.filter(m => m.event.uid !== "" && !m.event.pending);
+        return able.find(m => expanded === (m.event.uid || m.event.title) + "@" + k) ?? able[0] ?? null;
+    }
+
+    function markColor(m, today) {
+        return today ? Theme.ink : Events.colorOf(m.event.calendar) || Theme.accent2;
+    }
+
+    // the mark nearest (x, y) in day `k`'s cell, if it's close enough to grab (and can be
+    // changed: not one still being written)
+    function markAt(k, x, y) {
+        const day = marks[k];
+        if (!day)
+            return null;
+        let best = null, distance = 9;
+        for (const l of day.lines) {
+            if (l.lane >= lanes)
+                continue;
+            const x0 = l.starts ? cellWidth / 2 : 0, x1 = l.ends ? cellWidth / 2 : cellWidth;
+            const d = Math.hypot(Math.max(x0 - x, 0, x - x1), laneY(l.lane) - y);
+            if (d < distance) {
+                best = l.mark;
+                distance = d;
+            }
+        }
+        if (day.dots.length > 0 && Math.hypot(cellWidth / 2 - x, laneY(day.dotLane) - y) < distance)
+            best = dotEvent(k, day.dots);
+        return best !== null && best.event.uid !== "" && !best.event.pending ? best : null;
     }
 
     function moveEvent(e, from, to, scope) {
@@ -353,7 +589,7 @@ FocusScope {
     Binding {
         target: Events
         property: "hold"
-        value: root.dragged !== null
+        value: root.dragged !== null || root.stretch !== null
     }
 
     Connections {
@@ -373,7 +609,7 @@ FocusScope {
     Timer {
         interval: 650
         repeat: true
-        running: root.dragged !== null && root.flipBy !== 0
+        running: (root.dragged !== null || root.stretch !== null) && root.flipBy !== 0
         onTriggered: root.step(root.flipBy)
     }
     Timer {
@@ -405,10 +641,16 @@ FocusScope {
             } else if (event.key === Qt.Key_Control) {
                 dragCopy = true;
             }
+        } else if (stretch !== null) {
+            if (event.key === Qt.Key_Escape) {      // (back as it was; letting go does nothing)
+                dragCancelled = true;
+                flipBy = 0;
+                stretch = Object.assign({}, stretch, { first: stretch.wasFirst, last: stretch.wasLast });
+            }
         } else if (asking !== null && event.key === Qt.Key_Escape)
             asking = null;
         else if (asking !== null && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter))
-            moveEvent(asking.event, asking.from, asking.to, "one");
+            answer("one");
         else if (event.key === Qt.Key_Z && (event.modifiers & Qt.ControlModifier))
             undo();
         else if (event.key === Qt.Key_Left)
@@ -523,13 +765,13 @@ FocusScope {
             Button {
                 id: prevButton
                 icon: "chevron-left"
-                on: root.dragged !== null && root.flipBy === -1
+                on: (root.dragged !== null || root.stretch !== null) && root.flipBy === -1
                 onClicked: root.step(-1)
             }
             Button {
                 id: nextButton
                 icon: "chevron-right"
-                on: root.dragged !== null && root.flipBy === 1
+                on: (root.dragged !== null || root.stretch !== null) && root.flipBy === 1
                 onClicked: root.step(1)
             }
         }
@@ -799,11 +1041,10 @@ FocusScope {
                                 x: 20
                                 width: 96
                                 height: root.rowHeight
-                                text: item.modelData.allDay ? "all day"
-                                    : item.modelData.start ? item.modelData.start + (item.modelData.end ? "–" + item.modelData.end : "")
-                                    : "continues"
+                                text: root.whenText(item.modelData, root.selected)
                                 color: Theme.subtle
                                 font.pixelSize: 13
+                                elide: Text.ElideRight
                             }
                             Label {
                                 id: title
@@ -1006,7 +1247,7 @@ FocusScope {
                 Label {
                     Layout.fillWidth: true
                     Layout.leftMargin: 6
-                    text: "It repeats. Move"
+                    text: root.asking?.kind === "span" ? "It repeats. Change" : "It repeats. Move"
                     color: Theme.subtle
                     font.pixelSize: 13
                     elide: Text.ElideRight
@@ -1014,11 +1255,11 @@ FocusScope {
                 Button {
                     text: "just this one"
                     on: true
-                    onClicked: root.moveEvent(root.asking.event, root.asking.from, root.asking.to, "one")
+                    onClicked: root.answer("one")
                 }
                 Button {
                     text: "all"
-                    onClicked: root.moveEvent(root.asking.event, root.asking.from, root.asking.to, "all")
+                    onClicked: root.answer("all")
                 }
                 Button {
                     icon: "close"
@@ -1324,6 +1565,50 @@ FocusScope {
         }
     }
 
+    // the event being stretched, and the days it would run over (above the pointer, so the
+    // line it draws stays in sight)
+    Rectangle {
+        z: 10
+        visible: root.stretch !== null && !root.dragCancelled
+        x: Math.round(Math.max(0, Math.min(root.width - width, root.dragPoint.x - width / 2)))
+        y: Math.round(root.dragPoint.y - height - 16)
+        width: stretchGhost.implicitWidth + 22
+        height: 32
+        radius: Theme.pillRadius
+        color: Theme.frameColor
+        border.width: 1.5
+        border.color: Theme.accent
+
+        Row {
+            id: stretchGhost
+            anchors.centerIn: parent
+            spacing: 7
+
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 3
+                height: 15
+                radius: 1.5
+                color: Events.colorOf(root.stretch?.event.calendar ?? "") || Theme.accent
+            }
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, 120)
+                text: root.stretch?.event.title ?? ""
+                textFormat: Text.PlainText
+                font.pixelSize: 13
+                font.weight: Font.Bold
+                elide: Text.ElideRight
+            }
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.stretch ? root.spanText(root.stretch.first, root.stretch.last) : ""
+                color: Theme.accent
+                font.pixelSize: 13
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- cells
 
     Component {
@@ -1346,13 +1631,38 @@ FocusScope {
             readonly property bool inMonth: day.getMonth() === root.viewMonth
             readonly property bool isToday: root.sameDay(day, root.date)
             readonly property bool picked: root.sameDay(day, root.selected)
+            readonly property int col: parent.column             // (1-7, across the week)
+            // (a box on it, or on the day before or after it in the same week: lines leave
+            // a gap by the box)
+            readonly property bool boxed: root.boxed(dayKey)
+            readonly property real gapBefore: col > 1 ? root.gapBy(Events.key(Events.plusDays(day, -1))) : 0
+            readonly property real gapAfter: col < 7 ? root.gapBy(Events.key(Events.plusDays(day, 1))) : 0
             readonly property bool weekend: day.getDay() === 0 || day.getDay() === 6
-            readonly property bool busy: Events.on(day).length > 0
+            readonly property string dayKey: Events.key(day)
+            readonly property var marks: root.marks[dayKey] ?? null
             readonly property bool target: root.dropDay !== null && root.sameDay(day, root.dropDay)
             readonly property bool landing: root.landed !== null && root.sameDay(day, root.landed)
+            // (an event being stretched would run over it)
+            readonly property bool stretched: root.stretch !== null && !root.dragCancelled
+                                              && dayKey >= root.stretch.first && dayKey <= root.stretch.last
+            // the mark under the pointer, if it can be picked up and stretched
+            readonly property var under: containsMouse && !stretcher.active ? root.markAt(dayKey, mouseX, mouseY) : null
+            onUnderChanged: {
+                if (under !== null)
+                    root.hoverMark = under.id;
+                else if (!stretcher.active)
+                    root.hoverMark = "";
+            }
 
             hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
+            cursorShape: under !== null ? Qt.SizeHorCursor : Qt.PointingHandCursor
+            onContainsMouseChanged: {
+                if (containsMouse)
+                    root.hoverDay = dayKey;
+                else if (root.hoverDay === dayKey)
+                    root.hoverDay = "";
+            }
+            onDayKeyChanged: if (containsMouse) root.hoverDay = dayKey      // (another month, under the pointer)
             onClicked: {
                 root.select(day);
                 root.unfocus();
@@ -1365,7 +1675,7 @@ FocusScope {
             Rectangle {
                 anchors.fill: parent
                 anchors.margins: 1
-                radius: Theme.pillRadius
+                radius: root.dayRadius
                 color: cell.isToday ? "transparent" : Theme.hover
                 opacity: cell.containsMouse ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: 100 } }
@@ -1374,7 +1684,7 @@ FocusScope {
             Rectangle {
                 anchors.fill: parent
                 anchors.margins: 1
-                radius: Theme.pillRadius
+                radius: root.dayRadius
                 visible: cell.isToday
                 gradient: Gradient {
                     orientation: Gradient.Horizontal
@@ -1386,7 +1696,7 @@ FocusScope {
             Rectangle {
                 anchors.fill: parent
                 anchors.margins: 1
-                radius: Theme.pillRadius
+                radius: root.dayRadius
                 color: Theme.alpha(Theme.accent, cell.target ? 0.30 : 0.45)
                 border.width: 1.5
                 border.color: Theme.accent
@@ -1395,11 +1705,20 @@ FocusScope {
                 Behavior on opacity { NumberAnimation { duration: cell.landing ? 120 : 450 } }
                 Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutBack } }
             }
+            // the days an event being stretched would run over
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: root.dayRadius
+                color: Theme.alpha(Theme.accent, 0.16)
+                opacity: cell.stretched ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 120 } }
+            }
             // the picked day
             Rectangle {
                 anchors.fill: parent
                 anchors.margins: cell.isToday ? -1 : 1
-                radius: Theme.pillRadius + (cell.isToday ? 2 : 0)
+                radius: root.dayRadius + (cell.isToday ? 2 : 0)
                 visible: cell.picked
                 color: "transparent"
                 border.width: 1.5
@@ -1408,24 +1727,73 @@ FocusScope {
 
             Label {
                 anchors.centerIn: parent
-                anchors.verticalCenterOffset: cell.busy ? -3 : 0
+                // (up out of the way of its events' marks: further for each lane over the first)
+                anchors.verticalCenterOffset: cell.marks === null || cell.marks.top < 0 ? 0 : [-3, -5, -6][Math.min(cell.marks.top, 2)]
                 text: cell.day.getDate()
                 font.pixelSize: 15
                 font.weight: cell.isToday || cell.picked ? Font.Bold : Font.Medium
                 color: cell.isToday ? Theme.ink : cell.weekend ? Theme.subtle : Theme.fg
                 opacity: cell.inMonth ? 1 : 0.35
             }
-            // has events
+
+            // its events: a piece of the line of each one over several days (rounded where
+            // it starts and ends), and one dot for the rest
+            Repeater {
+                model: cell.marks ? cell.marks.lines.filter(l => l.lane < root.lanes) : []
+                Rectangle {
+                    required property var modelData
+                    readonly property real thick: root.hoverMark === modelData.mark.id || root.stretch?.id === modelData.mark.id ? 5 : 4
+                    // (short of a box on this day or the next, both sides of it: root.boxed)
+                    readonly property real cutLeft: modelData.starts ? 0 : cell.boxed ? 5 : cell.gapBefore
+                    readonly property real cutRight: modelData.ends ? 0 : cell.boxed ? 5 : cell.gapAfter
+                    readonly property real roundLeft: modelData.starts || cutLeft > 0 ? thick / 2 : 0
+                    readonly property real roundRight: modelData.ends || cutRight > 0 ? thick / 2 : 0
+                    x: modelData.starts ? root.cellWidth / 2 - thick / 2 : cutLeft
+                    y: root.laneY(modelData.lane) - thick / 2
+                    width: (modelData.ends ? root.cellWidth / 2 + thick / 2 : root.cellWidth - cutRight) - x
+                    height: thick
+                    topLeftRadius: roundLeft
+                    bottomLeftRadius: roundLeft
+                    topRightRadius: roundRight
+                    bottomRightRadius: roundRight
+                    color: root.markColor(modelData.mark, cell.isToday)
+                    opacity: cell.inMonth ? 1 : 0.5
+                }
+            }
             Rectangle {
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: 5
-                visible: cell.busy
-                width: 4
-                height: 4
-                radius: 2
+                readonly property bool lit: cell.marks !== null && cell.marks.dots.some(m => m.id === root.hoverMark)
+                readonly property real size: lit ? 6 : 4
+                visible: cell.marks !== null && cell.marks.dots.length > 0
+                x: root.cellWidth / 2 - size / 2
+                y: root.laneY(cell.marks?.dotLane ?? 0) - size / 2
+                width: size
+                height: size
+                radius: size / 2
                 color: cell.isToday ? Theme.ink : Theme.accent2
                 opacity: cell.inMonth ? 1 : 0.5
+            }
+
+            // drag a mark across the days to stretch its event (a click still picks the day).
+            // (The marks come and go as they're drawn again, so the day itself does the
+            // dragging: it stays.)
+            DragHandler {
+                id: stretcher
+                target: null
+                enabled: active || cell.under !== null
+                dragThreshold: 4
+                cursorShape: Qt.SizeHorCursor
+                onActiveChanged: {
+                    if (active) {
+                        // (the mark where it was pressed, not where the pointer is by now)
+                        const m = root.markAt(cell.dayKey, centroid.pressPosition.x, centroid.pressPosition.y);
+                        if (m !== null)
+                            root.startStretch(m.event, cell.dayKey, centroid.scenePosition);
+                    } else {
+                        root.hoverMark = "";
+                        Qt.callLater(root.endStretch);
+                    }
+                }
+                onCentroidChanged: if (active) root.stretchTo(centroid.scenePosition)
             }
         }
     }

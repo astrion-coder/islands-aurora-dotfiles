@@ -368,8 +368,9 @@ an app that supports media controls (MPRIS: Firefox, Spotify, mpv with mpv-mpris
   title for the months of the year, and again for years, to jump far; *today* comes
   back. Week numbers are on the left, and days from the months either side can be
   clicked too.
-- **Events:** click a day to see its events below the month (a dot marks days that have
-  some), each in its calendar's colour. Type into *add an event* and press `Enter`:
+- **Events:** click a day to see its events below the month, each in its calendar's
+  colour. A dot under a day means it has events, and a line marks each event that runs
+  over several days, from its first day to its last. Type into *add an event* and press `Enter`:
   `14:30 dentist`, `9am standup`, `2:30pm-3pm call`, or just a title for an all-day
   event. The buttons beside it choose the calendar (when there's more than one) and make
   the next event repeat weekly, monthly or yearly. The same box opens up underneath for
@@ -383,6 +384,15 @@ an app that supports media controls (MPRIS: Firefox, Spotify, mpv with mpv-mpris
   calendar asks whether to move just that day's or all of them (`Enter`: just that
   day's); moving all of them moves the series along, so a weekly Monday meeting dropped
   on a Tuesday repeats on Tuesdays.
+- **Events over several days:** drag a day's dot sideways, or down to the next week,
+  and it draws out into a line across the days: let go and the event runs over all of
+  them. On a day with several events, the dot takes the one you've opened in the day's
+  list (click it), or else the day's first; the label by the pointer says which. Drag either end of a line to lengthen or shorten it (back onto its own day makes it
+  one day again). A timed event keeps its times: `14:00–15:00` stretched from Monday to
+  Wednesday runs from Monday 14:00 to Wednesday 15:00. Hold it over `‹` or `›` to carry
+  on into another month; `Esc` lets go of it. For a repeating event, the calendar asks
+  whether to change just that day's or all of them. In the day's list, such an event says
+  *day 2 of 3*, or *from 14:00* on its first day and *until 15:00* on its last.
 - **Opening events:** click an event to open it out: its whole title, its place, its notes
   and its link. Click its notes (or *add notes*, when it has none) to change them in the
   box below. Click the event again to close it. A `⌄` marks one with more to see.
@@ -397,7 +407,7 @@ an app that supports media controls (MPRIS: Firefox, Spotify, mpv with mpv-mpris
   with an *undo* button for a few seconds; `Ctrl+Z` undoes changes one by one. Undo puts the event's file back as it
   was, so a change made to the same event on your Mac meanwhile would be undone too.
 - **Reminders:** the island announces each event 10 minutes before it starts, and again
-  when it starts.
+  when it starts (an event over several days: on its first day).
 - **Keys** (after clicking in the calendar): `←` `→` a day, `↑` `↓` a week,
   `Page Up` / `Page Down` a month, `Home` today, `Enter` add an event, `Ctrl+Z` undo,
   `Esc` back or close. The list of a day's events scrolls with the wheel.

@@ -20,7 +20,10 @@ Singleton {
 
     property bool missing: false        // khal isn't installed
     property var calendars: []          // [{ name, color }]
-    property var byDay: ({})            // "yyyy-MM-dd" -> [{ uid, title, start, end, allDay, repeat, freq, calendar, ... }]
+    // "yyyy-MM-dd" -> [{ uid, title, start, end, allDay, repeat, freq, calendar, first, last, ... }]
+    // (first, last: the days it runs over, "yyyy-MM-dd"; the same day for one that doesn't
+    // go on to the next. One over several days is on each of them)
+    property var byDay: ({})
     property var today: []              // today's, for the reminders
     property bool syncing: false
     property var range: null            // [first, last] the calendar shows
@@ -227,7 +230,7 @@ Singleton {
         const k = key(d), description = (notes ?? "").trim();
         insert(k, { uid: "", title: e.title, start: e.time, end: e.time ? e.end || plusHour(e.time) : "",
                     allDay: e.time === "", repeat: !!repeat, freq: repeat ?? "", calendar: calendar,
-                    description: description, pending: true });
+                    description: description, first: k, last: k, pending: true });
         change(["add", calendar, k, e.time, e.end, repeat ?? "", e.title, description]);
         return true;
     }
@@ -236,16 +239,37 @@ Singleton {
     // (a repeating event: only that day's), "all" (the series moves along) or "copy".
     function move(e, from, to, scope) {
         const days = daysBetween(from, to), fromKey = key(from);
+        const later = k => k ? key(plusDays(dateOf(k), days)) : k;
+        const moved = x => Object.assign({}, x, { first: later(x.first), last: later(x.last) });
+        // (that day's one: all the days it runs over)
+        const thatOne = (k, x) => x.first && e.first ? x.first === e.first && x.last === e.last : k === fromKey;
         reshape((k, x) => {
             if (x.uid !== e.uid)
                 return [[k, x]];
             if (scope === "copy")
-                return k === fromKey ? [[k, x], [key(plusDays(dateOf(k), days)), Object.assign({}, x, { uid: "", repeat: false, freq: "", pending: true })]] : [[k, x]];
-            if (scope === "one" && e.repeat && k !== fromKey)
+                return thatOne(k, x) ? [[k, x], [later(k), Object.assign(moved(x), { uid: "", repeat: false, freq: "", pending: true })]] : [[k, x]];
+            if (scope === "one" && e.repeat && !thatOne(k, x))
                 return [[k, x]];
-            return [[key(plusDays(dateOf(k), days)), x]];
+            return [[later(k), moved(x)]];
         });
         change(["move", e.uid, fromKey, key(to), scope]);
+    }
+
+    // The event `e` as it is on day `from`, over the days `first` to `last` instead (its
+    // times of day kept). scope: "one" (a repeating event: only that day's) or "all".
+    function span(e, from, first, last, scope) {
+        const f = key(first), l = key(last);
+        const same = x => x.uid === e.uid && x.first === e.first && x.last === e.last;
+        const out = {};
+        for (const k in byDay)
+            out[k] = byDay[k].filter(x => !same(x));
+        const y = Object.assign({}, e, { first: f, last: l });
+        for (let d = dayOf(first), n = 0; d <= last && n < 400; d = plusDays(d, 1), n++) {
+            const k = key(d);
+            out[k] = (out[k] ?? []).concat([y]).sort(inOrder);
+        }
+        shown(out);
+        change(["span", e.uid, key(from), f, l, scope]);
     }
 
     // `text` as typed ("09:30-10:00 Standup", "Birthday"), how often it repeats and its
@@ -424,7 +448,8 @@ Singleton {
         onTriggered: {
             const now = new Date();
             for (const e of root.today) {
-                if (!e.start || e.allDay)
+                // (one over several days: on the day it starts)
+                if (!e.start || e.allDay || (e.first && e.first !== root.key(now)))
                     continue;
                 const [h, m] = e.start.split(":").map(Number);
                 const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);

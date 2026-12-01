@@ -9,7 +9,9 @@ stays as it was).
 
   calendar-events.py calendars       the calendars, as JSON: [{"name", "color"}]
   calendar-events.py list START END  the events of each day from START to END (dates,
-                                     yyyy-mm-dd), as JSON: {"2026-11-02": [event, ...]}
+                                     yyyy-mm-dd), as JSON: {"2026-11-02": [event, ...]};
+                                     each with the first and last day it runs over
+                                     ("first", "last": the same, for one day)
   calendar-events.py add CALENDAR DATE START END REPEAT TITLE [NOTES]
                                      START and END "HH:MM", or "" (END: an hour after
                                      START; both: all day); REPEAT "", "weekly",
@@ -19,11 +21,18 @@ stays as it was).
                                      same time; SCOPE "one" (of a repeating event, only
                                      that day's), "all" (the whole series moves along)
                                      or "copy" (a new event, not repeating)
+  calendar-events.py span UID DAY FIRST LAST SCOPE
+                                     the event as it is on DAY, over the days FIRST to LAST
+                                     instead (several days, or back to one), keeping its
+                                     times of day: a timed one starts on FIRST at its time
+                                     and ends on LAST at its; SCOPE "one" (of a repeating
+                                     event, only that day's) or "all" (the whole series)
   calendar-events.py edit UID TITLE START END REPEAT CALENDAR [NOTES]
                                      TITLE "" keeps it; START "-" keeps the times, ""
                                      makes it all day, "HH:MM" (END as for add) sets
-                                     them; REPEAT and CALENDAR "-" keep them; NOTES (if
-                                     given) replaces the description ("" removes it). A
+                                     them (one over several days keeps its days); REPEAT
+                                     and CALENDAR "-" keep them; NOTES (if given)
+                                     replaces the description ("" removes it). A
                                      repeating event changes as a whole
   calendar-events.py delete UID [DAY]
                                      all of it; with DAY, only that day's (of a
@@ -245,9 +254,9 @@ def vevents(root):
 class Event:
     """One event's file: its calendar component, the main event and its changed days."""
 
-    def __init__(self, path, uid):
+    def __init__(self, path, uid, root=None):
         self.path = path
-        self.root = parse(path.read_text(errors="replace"))
+        self.root = root if root is not None else parse(path.read_text(errors="replace"))
         self.cal = next(c for c in self.root.comps("VCALENDAR") if any(e.value("UID").strip() == uid for e in c.comps("VEVENT")))
         self.events = [e for e in self.cal.comps("VEVENT") if e.value("UID").strip() == uid]
         self.master = next((e for e in self.events if not e.get("RECURRENCE-ID")), None)
@@ -361,15 +370,21 @@ def length(ev, start):
     return DAY if start.kind == "date" else dt.timedelta(0)
 
 
-def covers(start, span, day):
-    """Does an event from `start` lasting `span` show on `day` (a local date)?"""
+def bounds(start, span):
+    """The first and last day (local dates) an event from `start` lasting `span` shows on."""
     first = start.local()
     if start.kind == "date":
         last = first + max(span, DAY) - DAY
     else:
         end = start.at(start.wall + span).local()
         last = end - dt.timedelta(microseconds=1) if end > first else first
-    return first.date() <= day <= last.date()
+    return first.date(), last.date()
+
+
+def covers(start, span, day):
+    """Does an event from `start` lasting `span` show on `day` (a local date)?"""
+    first, last = bounds(start, span)
+    return first <= day <= last
 
 
 def occurrences(master, start, around, span):
@@ -416,6 +431,21 @@ def occurrence(e, day):
         if wall not in taken and covers(start.at(wall), span, day):
             return None, wall
     raise Problem("couldn't find that day's one of it")
+
+
+def as_on(e, day):
+    """The event as it is on `day` (a date): (its component, its start, its length). A
+    repeating one's day not changed on its own: the series' component, at that day's start."""
+    if not e.repeating:
+        src = e.master or e.events[0]
+        start = src.time("DTSTART")
+        return src, start, length(src, start)
+    ov, wall = occurrence(e, day)
+    if ov is not None:
+        start = ov.time("DTSTART")
+        return ov, start, length(ov, start)
+    start = e.master.time("DTSTART")
+    return e.master, start.at(wall), length(e.master, start)
 
 
 # ---------------------------------------------------------------- changing
@@ -536,6 +566,17 @@ def retimed(start, day, begin, finish):
     return Time("floating", b, LOCAL, ""), Time("floating", f, LOCAL, "")
 
 
+def spread(begin, end, days):
+    """retimed's end (from `begin` to `end`, on one day), for an event over `days` days:
+    on its last day, at the same time of day."""
+    if days <= 1:
+        return end
+    if begin.kind == "date":
+        return end.moved(days - 1)
+    already = (end.local().date() - begin.local().date()).days      # (past midnight already)
+    return end.moved(max(0, days - 1 - already))
+
+
 def save(changes):
     """Write each file (bytes, or a parsed calendar; None deletes it), keeping what was
     there for `undo`."""
@@ -560,15 +601,15 @@ def save(changes):
 def details():
     """Each event's description, location, link, calendar (by its folder) and how often
     it repeats, by UID, read from the files themselves (khal's list puts one event per
-    line, and descriptions can have many)."""
+    line, and descriptions can have many); and each one's parsed Event (for its days)."""
     names = {c["dir"]: c["name"] for c in calendars()}
-    out = {}
+    out, parsed = {}, {}
     for f in ROOT.glob("*/*.ics"):
         try:
-            events = vevents(parse(f.read_text(errors="replace")))
+            root = parse(f.read_text(errors="replace"))
         except OSError:
             continue
-        for ev in events:
+        for ev in vevents(root):
             uid = ev.value("UID").strip()
             # (a changed occurrence of a repeating event shares the UID: keep the main one)
             if not uid or (uid in out and ev.get("RECURRENCE-ID")):
@@ -581,7 +622,25 @@ def details():
                 "calendar": names.get(f.parent, ""),
                 "freq": freq.group(1).lower() if freq else "",
             }
-    return out
+            if uid not in parsed:
+                try:
+                    parsed[uid] = Event(f, uid, root)
+                except StopIteration:
+                    pass
+    return out, parsed
+
+
+def days_of(parsed, uid, day):
+    """The first and last day (yyyy-mm-dd) of the event `uid` as it is on `day` (one)."""
+    e = parsed.get(uid)
+    if e is not None:
+        try:
+            _, start, span = as_on(e, dt.date.fromisoformat(day))
+            if start is not None:
+                return tuple(d.isoformat() for d in bounds(start, span))
+        except (Problem, ValueError, TypeError, AttributeError, ImportError):
+            pass
+    return day, day
 
 
 FIELDS = ["uid", "title", "start-time", "end-time", "all-day", "repeat-pattern", "calendar"]
@@ -610,7 +669,7 @@ def cmd_list(start, end):
         sys.stderr.write(r.stderr)
         print("{}")
         return 1
-    more = details()
+    more, parsed = details()
     days, day = {}, None
     for line in r.stdout.splitlines():
         if line.startswith("@@"):
@@ -619,6 +678,7 @@ def cmd_list(start, end):
         elif day and SEP in line:
             e = dict(zip(fields, line.split(SEP)))
             extra = more.get(e.get("uid", ""), {})
+            first, last = days_of(parsed, e.get("uid", ""), day)
             days[day].append({
                 "uid": e.get("uid", ""),
                 "title": e.get("title", ""),
@@ -631,6 +691,8 @@ def cmd_list(start, end):
                 "description": extra.get("description", ""),
                 "location": extra.get("location", ""),
                 "url": extra.get("url", ""),
+                "first": first,
+                "last": last,
             })
     print(json.dumps(days))
     return 0
@@ -690,6 +752,71 @@ def cmd_move(uid, frm, to, scope):
             ov = detach(e.master, wall)
             e.cal.items.insert(e.cal.items.index(e.master) + 1, ov)
         shift(ov, days, "DTSTART", "DTEND")
+        touch(ov)
+    save({e.path: e.root})
+    return 0
+
+
+def respan(ev, start, end, by_start, by_end):
+    """`ev` (from `start` to `end`) starting `by_start` days later and ending `by_end`
+    days later, each at its time of day (an end before its start: an hour, or a day,
+    after it)."""
+    new_start, new_end = start.moved(by_start), end.moved(by_end)
+    if new_end.local() <= new_start.local():
+        new_end = new_start.at(new_start.wall + (DAY if new_start.kind == "date" else dt.timedelta(hours=1)))
+    ev.set("DTSTART", new_start.line("DTSTART"))
+    ev.remove("DURATION")
+    ev.set("DTEND", new_end.line("DTEND"))
+
+
+def end_of(ev, start):
+    """Its end, as a time like its start (DTEND, or DTSTART plus DURATION)."""
+    return ev.time("DTEND") or start.at(start.wall + length(ev, start))
+
+
+def cmd_span(uid, day, first, last, scope):
+    if scope not in ("one", "all"):
+        raise Problem(f"span: SCOPE is one or all, not {scope}")
+    e = load(uid)
+    day = dt.date.fromisoformat(day)
+    first, last = sorted((dt.date.fromisoformat(first), dt.date.fromisoformat(last)))
+    _, start, span = as_on(e, day)
+    was_first, was_last = bounds(start, span)
+    by_start, by_end = (first - was_first).days, (last - was_last).days
+    if by_start == 0 and by_end == 0:
+        return 0
+    if not e.repeating:
+        for ev in e.events:
+            s = ev.time("DTSTART")
+            respan(ev, s, end_of(ev, s), by_start, by_end)
+            touch(ev)
+    elif scope == "all":
+        # (as a move of the whole series, its start by by_start, and its end by by_end)
+        m = e.master
+        s = m.time("DTSTART")
+        series_length = length(m, s)
+        respan(m, s, end_of(m, s), by_start, by_end)
+        if by_start:
+            shift(m, by_start, "EXDATE", "RDATE")
+            follow_rule(m, by_start)
+        touch(m)
+        # (days changed on their own: one still where the series put it moves along; it
+        # takes the new length too, unless it was given one of its own)
+        for ov in e.overrides:
+            os_ = ov.time("DTSTART")
+            unmoved = same(ov.time("RECURRENCE-ID"), os_)
+            shift(ov, by_start, "RECURRENCE-ID")
+            if unmoved:
+                own = length(ov, os_) != series_length
+                respan(ov, os_, end_of(ov, os_), by_start, by_start if own else by_end)
+            touch(ov)
+    else:
+        ov, wall = occurrence(e, day)
+        if ov is None:
+            ov = detach(e.master, wall)
+            e.cal.items.insert(e.cal.items.index(e.master) + 1, ov)
+        s = ov.time("DTSTART")
+        respan(ov, s, end_of(ov, s), by_start, by_end)
         touch(ov)
     save({e.path: e.root})
     return 0
@@ -763,11 +890,17 @@ def cmd_edit(uid, title, begin, finish, repeat, calendar, notes=None):
     start = m.time("DTSTART")
     # (all day already: kept as it is, however many days)
     if begin != "-" and start is not None and not (begin == "" and start.kind == "date"):
+        # (one over several days keeps them: its new start on its first day, its new end
+        # on its last)
+        first, last = bounds(start, length(m, start))
+        days = (last - first).days + 1
         new_start, new_end = retimed(start, start.local().date(), begin, finish)
+        new_end = spread(new_start, new_end, days)
         for ov in e.overrides:
             rid, s = ov.time("RECURRENCE-ID"), ov.time("DTSTART")
             unmoved = same(rid, s)
             ns, ne = retimed(start, rid.local().date(), begin, finish)
+            ne = spread(ns, ne, days)
             ov.set("RECURRENCE-ID", ns.line("RECURRENCE-ID"))
             if unmoved:
                 ov.set("DTSTART", ns.line("DTSTART"))
@@ -874,6 +1007,7 @@ def main(argv):
         ("add", 6): lambda: cmd_add(*args),
         ("add", 7): lambda: cmd_add(*args),
         ("move", 4): lambda: cmd_move(*args),
+        ("span", 5): lambda: cmd_span(*args),
         ("edit", 6): lambda: cmd_edit(*args),
         ("edit", 7): lambda: cmd_edit(*args),
         ("delete", 1): lambda: cmd_delete(*args),
