@@ -65,6 +65,7 @@ zsh-autosuggestions
 zsh-syntax-highlighting
 fzf
 git
+7zip              # extract (a zsh function in ~/.zshrc)
 
 # --- Qt / GTK theming ---
 qt5ct

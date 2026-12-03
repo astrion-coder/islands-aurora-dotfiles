@@ -40,6 +40,43 @@ pacman() {
     fi
 }
 
+# `extract a.zip b.tar.gz ...`: each archive into a folder named after it, next to where you
+# are (~/Downloads/foo.zip -> ./foo/, foo.tar.gz -> ./foo/). Tarballs (.tar, .tar.gz/.tgz,
+# .tar.bz2, .tar.xz, .tar.zst, ...) are unpacked straight to their files with tar, which
+# works out the compression itself; anything else with 7-Zip (zip, 7z, rar, iso, ...). One
+# whose folder is there already is skipped.
+extract() {
+    if (( $# == 0 )); then
+        echo "usage: extract <archive> [archive...]" >&2
+        return 1
+    fi
+
+    local f dir tarball
+    for f in "$@"; do
+        if [[ ! -f $f ]]; then
+            echo "extract: '$f' not found" >&2
+            continue
+        fi
+        # the folder: the file name without its folder or extension(s)
+        tarball=0
+        case ${f:l} in
+            *.tar.*)                               dir=${f:t:r:r}; tarball=1 ;;   # foo.tar.gz -> foo
+            *.tar|*.tgz|*.tbz|*.tbz2|*.txz|*.tzst|*.tlz|*.taz)
+                                                   dir=${f:t:r};   tarball=1 ;;   # foo.tgz -> foo
+            *)                                     dir=${f:t:r} ;;                # foo.zip -> foo
+        esac
+        if [[ -e $dir ]]; then
+            echo "extract: '$dir' already exists, skipping $f" >&2
+            continue
+        fi
+        if (( tarball )); then
+            mkdir -p -- "$dir" && tar -xf "$f" -C "$dir" || return
+        else
+            7z x -o"$dir" -- "$f" || return
+        fi
+    done
+}
+
 # ---------------------------------------------------------------- your additions
 [[ -r "$HOME/.zshrc.local" ]] && source "$HOME/.zshrc.local"
 

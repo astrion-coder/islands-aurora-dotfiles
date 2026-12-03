@@ -199,6 +199,7 @@ repositories. fzf uses `fd`, so it includes hidden files and skips `.git`:
 | `Esc` | Vi normal mode (`hjkl`, `w`, `b`, `dd`, `ciw`, ...; `i` / `a` back to insert). `y` / `p` use the system clipboard |
 | `vv` (normal mode) | Edit the current command in nvim |
 | `pacman -Ss <query>` | Browse packages in fzf with details alongside; `Tab` marks several, `Enter` installs them |
+| `extract <archive>...` | Unpack each archive into a folder named after it, where you are (`~/Downloads/foo.zip` → `./foo/`, `foo.tar.gz` → `./foo/`). Tarballs (`.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, ...) unpack straight to their files with tar; zip, 7z, rar, iso and the rest through 7-Zip. Skips one whose folder exists already |
 
 Put your own aliases and settings in `~/.zshrc.local`. `~/.zshrc` loads it, and re-running
 `install.sh` never touches it, but it does replace `~/.zshrc`.
