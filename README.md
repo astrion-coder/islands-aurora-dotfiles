@@ -384,11 +384,14 @@ an app that supports media controls (MPRIS: Firefox, Spotify, mpv with mpv-mpris
   calendar asks whether to move just that day's or all of them (`Enter`: just that
   day's); moving all of them moves the series along, so a weekly Monday meeting dropped
   on a Tuesday repeats on Tuesdays.
-- **Events over several days:** drag a day's dot sideways, or down to the next week,
-  and it draws out into a line across the days: let go and the event runs over all of
-  them. On a day with several events, the dot takes the one you've opened in the day's
-  list (click it), or else the day's first; the label by the pointer says which. Drag either end of a line to lengthen or shorten it (back onto its own day makes it
-  one day again). A timed event keeps its times: `14:00–15:00` stretched from Monday to
+- **Events over several days:** click an event in the day's list to pick it (it opens
+  out, and its dot or line in the month is drawn a little thicker). Then drag any dot or
+  line in the month, sideways or down to the next week: the picked event draws out into a
+  line to the day under the pointer, and when you let go it runs over all of those days.
+  The end nearer where you grab moves, so it lengthens or shortens from either side (back
+  onto one day makes it one day again). With nothing picked, dragging stretches the event
+  you grab (a day's dot: its first event); either way, the label by the pointer says which
+  event is moving. A timed event keeps its times: `14:00–15:00` stretched from Monday to
   Wednesday runs from Monday 14:00 to Wednesday 15:00. Hold it over `‹` or `›` to carry
   on into another month; `Esc` lets go of it. For a repeating event, the calendar asks
   whether to change just that day's or all of them. In the day's list, such an event says

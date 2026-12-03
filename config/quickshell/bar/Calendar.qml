@@ -30,16 +30,19 @@ import qs.widgets
 //                                Click one to open it out (its whole title, place, notes
 //                                and link), again to close it; click its notes, or "add
 //                                notes", to change them. A ⌄ marks one with more to see.
-//   a dot, or an end of a line   drag it across the days (sideways, or down to the next
-//                                week) to make the event run over several days: the dot
-//                                draws out into a line as you go (a day with several: the
-//                                one opened in its list below, else its first; the label
-//                                by the pointer says which); drag a line's end back
-//                                to shorten it (onto its own day: one day again). A timed
-//                                one keeps its times: it starts on its first day at its
-//                                time and ends on its last at its. Over ‹ or › for another
-//                                month; Esc lets go of it. A repeating one asks: just that
-//                                day's, or all of them?
+//   a dot, or a line             drag it across the days (sideways, or down to the next
+//                                week) to make an event run over several days: it draws
+//                                out into a line to the day under the pointer. Which event:
+//                                the one picked in the day's list below (click it: it opens
+//                                out, and its dot or line is drawn thicker), whichever mark
+//                                you grab; with none picked, the one you grab (a day's dot:
+//                                its first event). The label by the pointer says which. The
+//                                end nearer where you grab moves (grabbed on its own line,
+//                                once you leave that day); back onto one day: one day
+//                                again. A timed one keeps its times: it starts on its first
+//                                day at its time and ends on its last at its. Over ‹ or ›
+//                                for another month; Esc lets go of it. A repeating one
+//                                asks: just that day's, or all of them?
 //   undo                         after each change, for a few seconds (Ctrl+Z any time)
 // Changes show at once and go to your Mac and phone straight after (services/Events.qml).
 // Keys, once you've clicked in it: ←/→ a day, ↑/↓ a week, Page Up/Down a month, Home
@@ -289,17 +292,23 @@ FocusScope {
     }
 
     // its dot (or an end of its line) picked up on day `k`
+    // (`k`: the day it was grabbed on: one of its own, or, for the one picked in the day's
+    // list, any day with a mark)
     function startStretch(e, k, scenePos) {
         if (changing)
             stopEditing();
-        expanded = "";
         asking = null;
         unfocus();                              // (Esc lets go of it)
         const first = e.first || k, last = e.last || k;
-        // (grabbed on its first day, of several: that end moves; anywhere else, its last)
-        const anchor = k === first && first !== last ? last : first;
-        stretch = { event: e, id: markId(e, k), from: k, anchor: anchor, first: first, last: last,
-                    wasFirst: first, wasLast: last };
+        const inside = k >= first && k <= last;
+        // the end that moves: the one nearer where it was grabbed (before it: its start;
+        // after it: its end; on it, the nearer end, its end if it's halfway)
+        const toStart = first !== last && (k <= first || (k < last
+                        && Events.daysBetween(Events.dateOf(first), Events.dateOf(k)) < Events.daysBetween(Events.dateOf(k), Events.dateOf(last))));
+        // (grabbed on itself, it changes once the pointer leaves that day; grabbed elsewhere,
+        // it reaches the pointer's day at once)
+        stretch = { event: e, id: markId(e, first), from: first, grab: k, moved: !inside,
+                    anchor: toStart ? last : first, first: first, last: last, wasFirst: first, wasLast: last };
         dragCancelled = false;
         stretchTo(scenePos);
     }
@@ -314,9 +323,11 @@ FocusScope {
         if (d === null)
             return;
         const k = Events.key(d), a = stretch.anchor;
+        if (!stretch.moved && k === stretch.grab)
+            return;
         const first = k < a ? k : a, last = k < a ? a : k;
-        if (first !== stretch.first || last !== stretch.last)
-            stretch = Object.assign({}, stretch, { first: first, last: last });
+        if (!stretch.moved || first !== stretch.first || last !== stretch.last)
+            stretch = Object.assign({}, stretch, { first: first, last: last, moved: true });
     }
 
     // (let go: called once the day's drag handler is done with its own signal)
@@ -450,19 +461,32 @@ FocusScope {
         return cellHeight - 6 - Math.min(lane, lanes - 1) * 5;
     }
 
-    // the one-day event a day's dot stretches when it's dragged: the one opened in the
-    // day's list, else the first (all day first, then by time); not one still being written
-    function dotEvent(k, dots) {
-        const able = dots.filter(m => m.event.uid !== "" && !m.event.pending);
-        return able.find(m => expanded === (m.event.uid || m.event.title) + "@" + k) ?? able[0] ?? null;
+    // the one-day event a day's dot stretches when it's dragged (and none is picked in the
+    // day's list): its first (all day first, then by time); not one still being written
+    function dotEvent(dots) {
+        return dots.find(m => m.event.uid !== "" && !m.event.pending) ?? null;
+    }
+
+    // The event picked in the day's list (clicked: opened out), as a mark: while there is
+    // one, dragging any mark in the month stretches it, whichever mark the pointer's on.
+    // (Not one still being written.)
+    readonly property var listPick: {
+        if (expanded === "")
+            return null;
+        const k = Events.key(selected);
+        const e = Events.on(selected).find(x => (x.uid || x.title) + "@" + k === expanded);
+        if (!e || e.uid === "" || e.pending)
+            return null;
+        return { id: markId(e, k), event: e, first: e.first || k, last: e.last || k };
     }
 
     function markColor(m, today) {
         return today ? Theme.ink : Events.colorOf(m.event.calendar) || Theme.accent2;
     }
 
-    // the mark nearest (x, y) in day `k`'s cell, if it's close enough to grab (and can be
-    // changed: not one still being written)
+    // What dragging at (x, y) in day `k`'s cell would stretch: with a mark close enough to
+    // grab there, the event picked in the day's list if there is one, else that mark's
+    // (not one still being written). Null: nothing to grab there.
     function markAt(k, x, y) {
         const day = marks[k];
         if (!day)
@@ -479,8 +503,12 @@ FocusScope {
             }
         }
         if (day.dots.length > 0 && Math.hypot(cellWidth / 2 - x, laneY(day.dotLane) - y) < distance)
-            best = dotEvent(k, day.dots);
-        return best !== null && best.event.uid !== "" && !best.event.pending ? best : null;
+            best = dotEvent(day.dots) ?? day.dots[0];
+        if (best === null)
+            return null;
+        if (listPick !== null)
+            return listPick;
+        return best.event.uid !== "" && !best.event.pending ? best : null;
     }
 
     function moveEvent(e, from, to, scope) {
@@ -1742,7 +1770,8 @@ FocusScope {
                 model: cell.marks ? cell.marks.lines.filter(l => l.lane < root.lanes) : []
                 Rectangle {
                     required property var modelData
-                    readonly property real thick: root.hoverMark === modelData.mark.id || root.stretch?.id === modelData.mark.id ? 5 : 4
+                    readonly property real thick: root.hoverMark === modelData.mark.id || root.stretch?.id === modelData.mark.id
+                                                  || root.listPick?.id === modelData.mark.id ? 5 : 4
                     // (short of a box on this day or the next, both sides of it: root.boxed)
                     readonly property real cutLeft: modelData.starts ? 0 : cell.boxed ? 5 : cell.gapBefore
                     readonly property real cutRight: modelData.ends ? 0 : cell.boxed ? 5 : cell.gapAfter
@@ -1761,7 +1790,7 @@ FocusScope {
                 }
             }
             Rectangle {
-                readonly property bool lit: cell.marks !== null && cell.marks.dots.some(m => m.id === root.hoverMark)
+                readonly property bool lit: cell.marks !== null && cell.marks.dots.some(m => m.id === root.hoverMark || m.id === root.listPick?.id)
                 readonly property real size: lit ? 6 : 4
                 visible: cell.marks !== null && cell.marks.dots.length > 0
                 x: root.cellWidth / 2 - size / 2
