@@ -16,6 +16,11 @@
                                    --quiet: then only an error, on stderr)
   shared-box.py copied             the files copied on this PC (Ctrl+C in Dolphin...), from
                                    the clipboard: their paths, each ending in a NUL
+  shared-box.py drop [--quiet] URI...
+                                   what was dragged onto the island or the launcher's Shared
+                                   Box (file:// addresses, web links): files go in, links go
+                                   in as links; folders are left out. A notification says
+                                   how it went (--quiet: only what went wrong, on stderr)
   shared-box.py remove ID          take one out (for every device)
 
 What's in the box: $XDG_DATA_HOME/shared-box/items.json (~/.local/share; only you can read
@@ -937,7 +942,7 @@ def call(method, path, data=None):
 
 def tell(title, body, transient):
     subprocess.run(["notify-send", "-a", "Shared Box", "-i", str(CACHE / "icon-192.png")]
-                   + (["-e"] if transient else []) + ["--", title, html.escape(body)])
+                   + (["-e"] if transient else []) + ["--", title, html.escape(body, quote=False)])  # (quotes as they are: the island shows them)
 
 
 def add_files(paths, quiet=False):
@@ -958,6 +963,53 @@ def add_files(paths, quiet=False):
     tell(f"In the Shared Box: {names[0]}" if len(names) == 1 else f"In the Shared Box: {len(names)} files",
          "Download it on your phone or Mac, in the box" if len(names) == 1
          else "Download them on your phone or Mac, in the box", True)
+
+
+def dropped(uris, quiet=False):
+    """What was dragged onto the island (or the launcher's Shared Box), into the box: files,
+    and web links (as links). Folders, and anything else, are left out, and said so."""
+    files, links, left = [], [], []
+    for uri in (u.strip() for u in uris):
+        address = urllib.parse.urlsplit(uri)
+        if address.scheme == "file" and address.netloc in ("", "localhost"):
+            path = urllib.parse.unquote(address.path)
+            (files if os.path.isfile(path) else left).append(path)
+        elif address.scheme in ("http", "https") and address.netloc:
+            links.append(uri)
+        elif uri:
+            left.append(uri)
+
+    in_files, in_links, why = [], [], ""
+    try:
+        for path in files:
+            call("POST", "/api/items", {"file": path})
+            in_files.append(Path(path).name)
+        for link in links:
+            call("POST", "/api/items", {"text": link})
+            in_links.append(link)
+    except SystemExit as e:                     # (the box isn't running, ...)
+        why = str(e.code)
+    if not why and left:
+        why = ("Folders can't go in the Shared Box: zip one first, or drop the files in it"
+               if any(os.path.isdir(x) for x in left) else "Only files and web links can go in the Shared Box")
+    added = in_files + in_links
+
+    if quiet:
+        if why:
+            sys.stderr.write(why + "\n")
+        sys.exit(1 if why and not added else 0)
+    if not added:
+        tell("Couldn't put that in the Shared Box", why or "There was nothing to put in", False)
+        sys.exit(1)
+    if len(added) == 1:
+        what = added[0]
+    else:
+        what = " and ".join(x for x in (
+            f"{len(in_files)} files" if len(in_files) > 1 else "a file" if in_files else "",
+            f"{len(in_links)} links" if len(in_links) > 1 else "a link" if in_links else "") if x)
+    tell(f"In the Shared Box: {what}",
+         "Download " + ("it" if len(added) == 1 else "them") + " on your phone or Mac, in the box"
+         + (f". {why}" if why else ""), not why)
 
 
 def copied():
@@ -992,6 +1044,9 @@ def main():
         add_files(args[2:] if quiet else args[1:], quiet)
     elif command == "copied" and len(args) == 1:
         copied()
+    elif command == "drop" and len(args) >= 2 and args[1:] != ["--quiet"]:
+        quiet = args[1] == "--quiet"
+        dropped(args[2:] if quiet else args[1:], quiet)
     elif command == "remove" and len(args) == 2:
         call("DELETE", f"/api/items/{args[1]}")
     else:

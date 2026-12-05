@@ -342,6 +342,48 @@ PanelWindow {
             anchors.fill: parent
         }
 
+        // the Shared Box: files (and web links) dropped on it go in (BoxMode.qml), as copies
+        // (a drag from Dolphin would otherwise move them)
+        DropArea {
+            id: drops
+            anchors.fill: parent
+            enabled: Launcher.open && root.mode === boxMode
+            keys: ["text/uri-list"]
+            onEntered: drag => drag.accept(Qt.CopyAction)
+            onPositionChanged: drag => drag.accept(Qt.CopyAction)
+            onDropped: drop => {
+                const uris = Array.from(drop.urls, u => String(u));
+                drop.accept(Qt.CopyAction);
+                boxMode.dropped(uris);
+            }
+        }
+        Rectangle {
+            z: 5
+            x: column.x - 4
+            y: column.y - 4
+            width: column.width + 8
+            height: Math.max(0, card.height - y - 10)
+            radius: 18
+            visible: drops.containsDrag
+            color: Theme.alpha(Theme.accent, 0.14)
+            border.width: 1.5
+            border.color: Theme.accent
+
+            Row {
+                anchors.centerIn: parent
+                spacing: 10
+                Icon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "inbox"
+                }
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Drop to send to your phone and Mac"
+                    font.weight: Font.Bold
+                }
+            }
+        }
+
         // (stays put on screen while the body grows around it)
         Column {
             id: column

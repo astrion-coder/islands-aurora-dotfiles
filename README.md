@@ -318,10 +318,15 @@ web page, which on a phone installs as an app.
 - **Files** go through the box too, with no other app: send them from the page (or, on
   Android, share them to *Shared Box* from any app). They land in this PC's `~/Downloads`
   (a name that's taken gets a number), show as a notification and in the box, and your
-  other devices can download them from there. To send a file from this PC: *Send a file…*
-  in the box (`Super+I`), copy it in Dolphin and pick *Send the copied file* there, or find
-  it with `Super+F` and press `Ctrl+Enter`. It goes in the box, to download on your phone
-  or Mac.
+  other devices can download them from there. To send a file from this PC: drag it (from
+  Dolphin, or anywhere you can drag files from) onto the island at the top of the screen,
+  which says *Drop to send to your phone and Mac* as you hold it over; let go and it goes
+  in the box, as a copy (the file stays where it is). Several files go in at once, and a
+  link dragged from a browser goes in as a link; folders can't, so zip one first. The
+  Shared Box menu takes dropped files too, while it's open. Or: *Send a file…* in the box
+  (`Super+I`), copy it in Dolphin and pick *Send the copied file* there, or find it with
+  `Super+F` and press `Ctrl+Enter`. Either way it goes in the box, to download on your
+  phone or Mac.
 
 What's in the box is kept in `~/.local/share/shared-box/items.json` (the last 300, readable
 only by you). Files stay where they are (in `~/Downloads`, for the ones from your other

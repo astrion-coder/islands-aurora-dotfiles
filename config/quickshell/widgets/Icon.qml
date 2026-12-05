@@ -52,7 +52,9 @@ Item {
         "image": ["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M21 15l-5-5L5 21 M10 8.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z", ""],
         "shuffle": ["M16 3h5v5 M4 20 21 3 M21 16v5h-5 M15 15l6 6 M4 4l5 5", ""],
         "folder": ["M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z", ""],
-        "check": ["M20 6 9 17l-5-5", ""]
+        "check": ["M20 6 9 17l-5-5", ""],
+        // the Shared Box: a tray with an arrow into it (its app icon's drawing)
+        "inbox": ["M4 13v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5 M12 3v11 M8 10l4 4 4-4", ""]
     })
     readonly property var paths: icons[name] ?? ["", ""]
 

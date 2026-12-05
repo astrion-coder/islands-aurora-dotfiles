@@ -8,7 +8,7 @@ import qs.notifications
 import qs.services
 import qs.widgets
 
-// The dynamic island, in the middle of the bar. It morphs between three shapes:
+// The dynamic island, in the middle of the bar. It morphs between these shapes:
 //   compact   while the screen records, a red dot and the time (click it to stop);
 //             your desktops as page dots, the date and time; while something plays,
 //             the cover and a live audio visualizer too; a dot while an app is using the
@@ -20,6 +20,9 @@ import qs.widgets
 //   open      click it: the time in large type (with what's playing and its controls
 //             under it), the calendar, and the unread notifications; a click elsewhere
 //             or Esc closes it
+//   drop      files dragged over it (from Dolphin, ...): let go and they go in the Shared
+//             Box, for your phone and Mac to download (copied: they stay where they are);
+//             web links dragged from a browser go in as links. Folders can't.
 // Middle click plays / pauses. All notifications come through here (no other popups).
 // The launcher opens out of it too, below the date and time (launcher/LauncherWindow.qml).
 Item {
@@ -39,7 +42,7 @@ Item {
 
     readonly property var activity: Activities.current
     readonly property bool media: Media.player !== null && (Media.playing || Spectrum.active)
-    readonly property Item view: open ? openView : activity ? activityView : compactView
+    readonly property Item view: dropOver ? dropView : open ? openView : activity ? activityView : compactView
     readonly property real radius: Theme.pillRadius
 
     // The launcher grows out of the island and shrinks back into it. It draws the island
@@ -74,6 +77,33 @@ Item {
 
     HoverHandler {
         id: hover
+    }
+
+    // ---------------------------------------------------------------- dropping files
+    // Files (or links) dragged over the island: it says what letting go does; letting go
+    // puts them in the Shared Box (scripts/shared-box.py drop: a notification says how it
+    // went). Always as a copy: a drag from Dolphin would otherwise move the files.
+    property bool dropOver: false
+    property int dropCount: 0
+
+    DropArea {
+        anchors.fill: parent
+        enabled: !root.open && !root.lent
+        keys: ["text/uri-list"]
+        onEntered: drag => {
+            root.dropCount = drag.urls.length;
+            root.dropOver = true;
+            drag.accept(Qt.CopyAction);
+        }
+        onPositionChanged: drag => drag.accept(Qt.CopyAction)
+        onExited: root.dropOver = false
+        onDropped: drop => {
+            root.dropOver = false;
+            const uris = Array.from(drop.urls, u => String(u));
+            drop.accept(Qt.CopyAction);
+            if (uris.length > 0)
+                Quickshell.execDetached([Quickshell.shellPath("scripts/shared-box.py"), "drop"].concat(uris));
+        }
     }
 
     // ---------------------------------------------------------------- the scratchpad
@@ -184,6 +214,17 @@ Item {
             radius: parent.radius
             color: Theme.hover
             opacity: hover.hovered && !root.open ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 120 } }
+        }
+
+        // something to drop over it
+        Rectangle {
+            anchors.fill: parent
+            radius: parent.radius
+            color: Theme.alpha(Theme.accent, 0.18)
+            border.width: 1.5
+            border.color: Theme.accent
+            opacity: root.dropOver ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 120 } }
         }
     }
@@ -313,6 +354,34 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: activityView.track
                 count: 6
+            }
+        }
+
+        // ---------------------------------------------------------------- drop
+        Row {
+            id: dropView
+            anchors.centerIn: parent
+            spacing: 10
+            opacity: root.view === dropView ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: 140 } }
+
+            Icon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: "inbox"
+            }
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Drop to send to your phone and Mac"
+                font.weight: Font.Bold
+                halo: true
+            }
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: root.dropCount > 1
+                text: root.dropCount + " items"
+                color: Theme.subtle
+                halo: true
             }
         }
 

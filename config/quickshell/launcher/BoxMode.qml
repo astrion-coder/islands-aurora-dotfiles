@@ -12,7 +12,9 @@ import "fuzzy.js" as Fuzzy
 // Files: "Send a file…" (on top, before you type) finds one on this PC (the "boxfile" menu,
 // FilesMode.qml); files you've copied (Ctrl+C in Dolphin) get a row of their own. Enter
 // puts them in the box (Shift+Enter: and stay here); your phone and Mac download them from
-// its page. (Also: Ctrl+Enter on a file in the Files menu.)
+// its page. (Also: Ctrl+Enter on a file in the Files menu.) Files (and web links) dropped
+// on it go in too, and it stays open, showing them (LauncherWindow.qml; dropping them on the
+// island does the same with the launcher closed: bar/DynamicIsland.qml).
 Mode {
     id: root
 
@@ -192,6 +194,23 @@ Mode {
             } else {
                 Launcher.close();
             }
+        }
+    }
+
+    // files (file:// addresses) and web links dropped on the launcher: into the box, quietly
+    // (they show up in the list; what went wrong shows in the hint)
+    function dropped(uris) {
+        if (uris.length === 0)
+            return;
+        problem = "";
+        dropper.command = [script, "drop", "--quiet"].concat(uris);
+        dropper.running = true;
+    }
+
+    Process {
+        id: dropper
+        stderr: StdioCollector {
+            onStreamFinished: root.problem = text.trim()
         }
     }
 
