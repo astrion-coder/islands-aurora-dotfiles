@@ -50,6 +50,20 @@ radicale
 python-bcrypt
 tailscale
 
+# --- Printing: any printer (install.sh adds the ones it finds: extras/printer-setup.sh) ---
+cups                      # the print system every app prints through (Ctrl+P); no driver needed
+                          # for most printers of the last ten years or so (driverless)
+nss-mdns                  # names like printer.local, which network printers go by
+ipp-usb                   # USB printers driverless too (IPP over USB)
+hplip                     # HP's drivers (never HP's closed-source plugin)
+gutenprint                # drivers for many inkjets and lasers: Epson, Canon, ...
+foomatic-db-engine        # the drivers manufacturers publish: Brother, Kyocera, Ricoh,
+foomatic-db               #   Xerox, Lexmark, Samsung, ... (mostly PostScript and PCL lasers)
+foomatic-db-ppds
+foomatic-db-nonfree
+foomatic-db-nonfree-ppds
+system-config-printer     # Print Settings: adding, changing and checking printers
+
 # --- Apps ---
 kitty
 dolphin

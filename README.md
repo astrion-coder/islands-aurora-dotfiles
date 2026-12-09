@@ -133,6 +133,7 @@ Options:
 | `--no-packages` | Skip `pacman`: only copy configs and generate the theme |
 | `--no-sddm` | Don't install or enable the SDDM login screen |
 | `--no-zsh` | Keep your current shell and `~/.zshrc` (no Oh My Zsh / fzf setup) |
+| `--paper Letter` | The printers it adds use US Letter paper (the default is A4) |
 
 ### What `install.sh` does
 
@@ -151,6 +152,9 @@ Options:
 6. **Enables services:** NetworkManager, Bluetooth, the polkit agent, a daily exchange-rate update for the
    calculator, and the SDDM login screen. Calendar sync is installed but stays off (no
    server, no Tailscale) until you set it up yourself, as above.
+7. **Sets up printing:** turns on CUPS and printer discovery and adds every printer it
+   finds on your network (or plugged in) right then, of any make; see
+   [Printing](#printing).
 
 ## Keybindings
 
@@ -532,6 +536,53 @@ sudo tailscale serve --https=443 off
 
 The calendar's port (8443) stays as it is. What was in the box stays in
 `~/.local/share/shared-box/` until you delete it.
+
+## Printing
+
+Printing works from the start, with any printer: `install.sh` installs the print system
+(CUPS) with every printer driver the official repositories have, and adds the printers it
+finds on your network, or plugged in by USB, while it runs. Each gets the best way there
+is for it, tried in this order (if the printer turns one down, the next is tried):
+
+1. **HP's own driver**, for an HP printer it knows (`hplip`, open source; HP's
+   closed-source plugin is never installed).
+2. **Driverless** (IPP Everywhere, AirPrint, Mopria): most printers made in the last ten
+   years or so, of any make, print without a driver, over the network or USB
+   (`ipp-usb`).
+3. **A driver made for that model**: Gutenprint (many Epson, Canon and other inkjets and
+   lasers) and the drivers manufacturers publish (Foomatic: Brother, Kyocera, Ricoh,
+   Xerox, Lexmark, Samsung and more, mostly PostScript and PCL lasers).
+4. **A generic PostScript or PCL driver**, for a printer that speaks either and has
+   nothing better.
+
+The first printer added becomes the default. They show in the print dialog of every app
+(`Ctrl+P`), and in *Print Settings* in the launcher, for changing them, checking their
+queues, or adding one by hand. Some drivers are only in the AUR (Brother's `brlaser`,
+Epson's `escpr`, Canon's own); those printers use one of the ways above instead, and
+nearly all of them work that way.
+
+- **A printer it didn't find then** (switched off, or on another network): connect to
+  its network and run the setup again; it adds the ones that are new and leaves the
+  others as they are:
+  ```sh
+  ~/islands-aurora-dotfiles/extras/printer-setup.sh     # (wherever you cloned the repo)
+  ```
+  It asks for your password, and offers a test page at the end.
+- **Networks that hide printers:** big campus or office Wi-Fi often doesn't let printers
+  announce themselves, so none are found. Give the printer's address instead, its IP
+  (on its configuration report, printed from the printer's own menu, or in its settings
+  on another computer that uses it); it's asked what it is, and added the same way:
+  ```sh
+  ~/islands-aurora-dotfiles/extras/printer-setup.sh --address 10.2.240.17
+  ```
+- **Paper:** A4 (`--paper Letter` for US Letter, to `install.sh` or the setup script;
+  for a printer added already, change it in Print Settings).
+- **OpenSnitch:** when it's installed, a rule lets the print system and printer discovery
+  reach your local network (private addresses only), and nothing further:
+  `/etc/opensnitchd/rules/allow-printing.json`.
+- **`.local` names:** network printers go by names like `printer.local`; for those,
+  `/etc/nsswitch.conf` gets `mdns_minimal` (the old file is kept beside it, as
+  `nsswitch.conf.before-printing`).
 
 ## The lock screen
 

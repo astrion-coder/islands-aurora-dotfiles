@@ -8,6 +8,7 @@
 #   --no-packages       skip pacman (configs + theme only)
 #   --no-sddm           don't install/enable the SDDM login screen
 #   --no-zsh            keep your current shell and ~/.zshrc (no Oh My Zsh / fzf setup)
+#   --paper Letter      the printers it adds use US Letter paper (the default: A4)
 #
 # Everything comes from the official Arch repositories (no AUR), plus Oh My Zsh, which is
 # cloned from GitHub. Existing configs that would be overwritten (and ~/.zshrc) are copied
@@ -16,16 +17,20 @@
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-WITH_OPENSNITCH=0; DO_PACKAGES=1; DO_SDDM=1; DO_ZSH=1
-for arg in "$@"; do
+WITH_OPENSNITCH=0; DO_PACKAGES=1; DO_SDDM=1; DO_ZSH=1; PAPER=A4
+while [ $# -gt 0 ]; do
+    arg=$1
     case $arg in
+        --paper)           PAPER=${2:-}; shift
+                           [[ $PAPER == A4 || $PAPER == Letter ]] || { echo "--paper is A4 or Letter" >&2; exit 1; } ;;
         --with-opensnitch) WITH_OPENSNITCH=1 ;;
         --no-packages)     DO_PACKAGES=0 ;;
         --no-sddm)         DO_SDDM=0 ;;
         --no-zsh)          DO_ZSH=0 ;;
-        -h|--help)         sed -n '2,14p' "$0"; exit 0 ;;
+        -h|--help)         sed -n '2,15p' "$0"; exit 0 ;;
         *) echo "unknown option: $arg (see --help)" >&2; exit 1 ;;
     esac
+    shift
 done
 
 say()  { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
@@ -169,6 +174,20 @@ systemctl --user enable hyprpolkitagent.service 2>/dev/null \
 sudo systemctl enable NetworkManager.service
 sudo systemctl enable bluetooth.service
 [ $WITH_OPENSNITCH = 1 ] && sudo systemctl enable opensnitchd.service
+
+# Printing, for any printer: CUPS and Avahi on, .local names, OpenSnitch letting printing
+# through (if it's installed), and every printer on this network (or plugged in) right now
+# added, each the best way there is for it: HP's driver for an HP, else driverless, else a
+# driver for its model, else a generic one (extras/printer-setup.sh: run it again any time
+# for printers it didn't find), on A4 paper unless --paper Letter.
+if command -v lpadmin >/dev/null; then
+    say "Setting up printing, and adding the printers on this network"
+    "$REPO/extras/printer-setup.sh" --no-packages --no-test --paper "$PAPER" \
+        || warn "printing isn't fully set up; run: $REPO/extras/printer-setup.sh"
+else
+    warn "CUPS isn't installed (--no-packages), so there's no printing; run: $REPO/extras/printer-setup.sh"
+fi
+
 if [ $DO_SDDM = 1 ]; then
     say "Installing the login screen (SDDM)"
     sudo "$HOME/.config/sddm-theme/install.sh"
