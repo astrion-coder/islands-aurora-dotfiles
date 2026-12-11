@@ -21,4 +21,10 @@ Scope {
     // how: "enter", "shift" (Shift+Enter), "ctrl" (Ctrl+Enter), "alt" (Alt+1),
     // "delete" (Shift+Delete). row is undefined when nothing matched.
     function activate(row, how) {}
+
+    // Ctrl+V: true if the menu took it (the Shared Box: a picture or files); false and it's
+    // pasted into the search field as usual
+    function paste() {
+        return false;
+    }
 }

@@ -468,6 +468,8 @@ PanelWindow {
                             root.activate("delete");
                         else if (alt && event.key === Qt.Key_1)
                             root.activate("alt");
+                        else if (event.matches(StandardKey.Paste) && root.mode !== null && root.mode.paste())
+                            ;                       // (the menu took it: a picture into the Shared Box, say)
                         else
                             done = false;
                         event.accepted = done;

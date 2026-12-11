@@ -14,8 +14,14 @@
                                    put files from this PC in the box, to download on your
                                    other devices (a notification says how it went, unless
                                    --quiet: then only an error, on stderr)
-  shared-box.py copied             the files copied on this PC (Ctrl+C in Dolphin...), from
-                                   the clipboard: their paths, each ending in a NUL
+  shared-box.py clipboard          what's on the clipboard that could go in the box, as JSON:
+                                   {"files": [path, ...]} (copied in Dolphin...), {"image":
+                                   {"type", "path", "name"}} (a picture; path and name: the
+                                   screenshot file it is, if it's one), or {}
+  shared-box.py add-clipboard [--quiet]
+                                   put that in the box (the launcher's Ctrl+V): files as they
+                                   are, a screenshot as its own file, any other picture saved
+                                   as a file the box keeps (and deletes once it's taken out)
   shared-box.py drop [--quiet] URI...
                                    what was dragged onto the island or the launcher's Shared
                                    Box (file:// addresses, web links): files go in, links go
@@ -63,6 +69,7 @@ HOME = Path.home()
 DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "shared-box"
 STORE = DATA / "items.json"
 INCOMING = DATA / "incoming"        # (files on their way in, until they're whole)
+PASTED = DATA / "pasted"            # (pictures pasted into the box: the box's own files)
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "shared-box"
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
 TAILNET_SOCKET = RUNTIME / "shared-box.sock"
@@ -159,25 +166,40 @@ class Box:
         self.version += 1
         self.changed.notify_all()
 
+    @staticmethod
+    def _drop_files(gone):
+        """The box's own files (pictures pasted into it) go with their items."""
+        for i in gone:
+            path = i.get("path", "")
+            if i.get("owned") and os.path.dirname(path) == str(PASTED):
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+
     def add(self, item):
         with self.changed:
             self.items.insert(0, item)
+            gone = self.items[KEEP:]
             del self.items[KEEP:]
             self._save()
+        self._drop_files(gone)
 
     def remove(self, item_id):
         with self.changed:
-            left = [i for i in self.items if i["id"] != item_id]
-            if len(left) == len(self.items):
+            gone = [i for i in self.items if i["id"] == item_id]
+            if not gone:
                 return False
-            self.items = left
+            self.items = [i for i in self.items if i["id"] != item_id]
             self._save()
-            return True
+        self._drop_files(gone)
+        return True
 
     def clear(self):
         with self.changed:
-            self.items = []
+            gone, self.items = self.items, []
             self._save()
+        self._drop_files(gone)
 
     def get(self, item_id):
         with self.changed:
@@ -224,18 +246,23 @@ def incoming():
     return INCOMING
 
 
-def downloads():
-    """Your Downloads folder (xdg-user-dirs), where files from your devices land."""
+def user_dir(name, fallback):
+    """One of your folders (xdg-user-dirs: DOWNLOAD, PICTURES, ...), or ~/fallback."""
     config = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "user-dirs.dirs"
     try:
-        m = re.search(r'^XDG_DOWNLOAD_DIR="([^"]*)"', config.read_text(), re.MULTILINE)
+        m = re.search(rf'^XDG_{name}_DIR="([^"]*)"', config.read_text(), re.MULTILINE)
         if m:
             folder = Path(m[1].replace("$HOME", str(HOME)))
             if folder.is_absolute() and folder != HOME:
                 return folder
     except OSError:
         pass
-    return HOME / "Downloads"
+    return HOME / fallback
+
+
+def downloads():
+    """Your Downloads folder, where files from your devices land."""
+    return user_dir("DOWNLOAD", "Downloads")
 
 
 def clean_name(name):
@@ -851,6 +878,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.server.remote or not isinstance(path, str) or not os.path.isabs(path) or not os.path.isfile(path):
                 return self.refuse(400, "No such file here.")
             item = file_item(path, who[0])
+            if data.get("owned") is True and os.path.dirname(item["path"]) == str(PASTED):
+                item["owned"] = True        # (deleted once it's taken out of the box)
         else:
             text = data.get("text")
             if not isinstance(text, str) or not text.strip():
@@ -945,14 +974,15 @@ def tell(title, body, transient):
                    + (["-e"] if transient else []) + ["--", title, html.escape(body, quote=False)])  # (quotes as they are: the island shows them)
 
 
-def add_files(paths, quiet=False):
+def add_files(paths, quiet=False, owned=False):
     """Files from this PC into the box, for your other devices to download (the
-    launcher), with a notification of how it went (quiet: none)."""
+    launcher), with a notification of how it went (quiet: none). (owned: the box's own
+    file, a pasted picture: deleted once it's taken out of the box)"""
     names = []
     for path in paths:
         name = Path(path).name
         try:
-            print(call("POST", "/api/items", {"file": os.path.abspath(path)})["id"])
+            print(call("POST", "/api/items", {"file": os.path.abspath(path), **({"owned": True} if owned else {})})["id"])
         except SystemExit as e:
             if not quiet:
                 tell(f"Couldn't put {name} in the Shared Box", str(e.code), False)
@@ -1012,24 +1042,92 @@ def dropped(uris, quiet=False):
          + (f". {why}" if why else ""), not why)
 
 
-def copied():
-    """The files copied on this PC (Dolphin and other file managers put them on the
-    clipboard as file:// addresses), each path ending in a NUL; nothing if it holds
-    something else."""
-    def paste(*args):
-        try:
-            return subprocess.run(["wl-paste", *args], capture_output=True, text=True, timeout=3).stdout
-        except (OSError, subprocess.TimeoutExpired):
-            return ""
+def wl_paste(*args, binary=False):
+    try:
+        out = subprocess.run(["wl-paste", *args], capture_output=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        out = b""
+    return out if binary else out.decode("utf-8", "replace")
 
-    if "text/uri-list" not in paste("--list-types").split():
-        return
-    for line in paste("--no-newline", "--type", "text/uri-list").splitlines():
-        address = urllib.parse.urlsplit(line.strip())
-        if address.scheme == "file" and address.netloc in ("", "localhost"):
-            path = urllib.parse.unquote(address.path)
-            if os.path.isfile(path):
-                sys.stdout.write(path + "\0")
+
+def screenshot_of(data):
+    """The screenshot file these bytes are, if they're one (screenshot.sh copies each one as
+    it saves it, to Pictures/Screenshots): only files from the last day, of that size."""
+    folder = user_dir("PICTURES", "Pictures") / "Screenshots"
+    try:
+        same_size = [f for f in folder.iterdir() if f.is_file() and f.stat().st_size == len(data)
+                     and time.time() - f.stat().st_mtime < 86400]
+    except OSError:
+        return None
+    for f in sorted(same_size, key=lambda f: f.stat().st_mtime, reverse=True)[:20]:
+        try:
+            if f.read_bytes() == data:
+                return f
+        except OSError:
+            pass
+    return None
+
+
+def clipboard_now():
+    """What's on the clipboard that could go in the box: files copied in a file manager
+    (file:// addresses), or a picture (with its bytes, and the screenshot file it is, if
+    it's one). Text isn't: that's typed or pasted into the field."""
+    types = wl_paste("--list-types").split()
+    if "text/uri-list" in types:
+        files = []
+        for line in wl_paste("--no-newline", "--type", "text/uri-list").splitlines():
+            address = urllib.parse.urlsplit(line.strip())
+            if address.scheme == "file" and address.netloc in ("", "localhost"):
+                path = urllib.parse.unquote(address.path)
+                if os.path.isfile(path):
+                    files.append(path)
+        if files:
+            return {"files": files}
+    kind = "image/png" if "image/png" in types else next((t for t in types if t.startswith("image/")), None)
+    if kind:
+        data = wl_paste("--type", kind, binary=True)
+        if data:
+            shot = screenshot_of(data)
+            return {"image": {"type": kind, "path": str(shot) if shot else None,
+                              "name": shot.name if shot else None, "data": data}}
+    return {}
+
+
+def clipboard():
+    clip = clipboard_now()
+    clip.get("image", {}).pop("data", None)
+    print(json.dumps(clip))
+
+
+def add_clipboard(quiet=False):
+    """The launcher's Ctrl+V: what's on the clipboard, into the box."""
+    clip = clipboard_now()
+    if clip.get("files"):
+        return add_files(clip["files"], quiet)
+    image = clip.get("image")
+    if not image:
+        why = "There's no picture or file on the clipboard"
+        if not quiet:
+            tell("Nothing to put in the Shared Box", why, True)
+        sys.exit(why)
+    if image["path"]:                           # (a screenshot: its own file)
+        return add_files([image["path"]], quiet)
+    # a picture from elsewhere (copied in a browser, ...): a file of the box's own
+    DATA.mkdir(parents=True, exist_ok=True)
+    os.chmod(DATA, 0o700)
+    PASTED.mkdir(exist_ok=True)
+    ext = mimetypes.guess_extension(image["type"]) or ".png"
+    stem, n = "Pasted " + time.strftime("%Y-%m-%d %H-%M-%S"), 1
+    path = PASTED / (stem + ext)
+    while path.exists():
+        path, n = PASTED / f"{stem} ({n}){ext}", n + 1
+    with open(path, "xb") as f:
+        f.write(image["data"])
+    try:
+        add_files([str(path)], quiet, owned=True)
+    except SystemExit:
+        path.unlink(missing_ok=True)
+        raise
 
 
 def main():
@@ -1042,8 +1140,10 @@ def main():
     elif command == "add-file" and len(args) >= 2 and args[1:] != ["--quiet"]:
         quiet = args[1] == "--quiet"
         add_files(args[2:] if quiet else args[1:], quiet)
-    elif command == "copied" and len(args) == 1:
-        copied()
+    elif command == "clipboard" and len(args) == 1:
+        clipboard()
+    elif command == "add-clipboard" and args[1:] in ([], ["--quiet"]):
+        add_clipboard(args[1:] == ["--quiet"])
     elif command == "drop" and len(args) >= 2 and args[1:] != ["--quiet"]:
         quiet = args[1] == "--quiet"
         dropped(args[2:] if quiet else args[1:], quiet)

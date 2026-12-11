@@ -315,7 +315,11 @@ web page, which on a phone installs as an app.
   send it to all your devices (`Shift+Enter`: and stay). Before you type, the top row is
   *Send a file…*: it finds a file on this PC (like `Super+F`), and `Enter` puts it in the
   box (`Shift+Enter`: and pick another; `Esc` goes back). Files you've copied (`Ctrl+C` in
-  Dolphin) get a row of their own, *Send the copied file*. Below is what's in the box:
+  Dolphin) get a row of their own, *Send the copied file*. `Ctrl+V` puts a copied picture
+  straight in the box: a screenshot you just took goes in as its own file, any other
+  picture (copied in a browser, say) is saved for the box, and deleted again once you take
+  it out. Copied files go in the same way; copied text is pasted into the field as usual.
+  Below is what's in the box:
   `Enter` opens a link or file or pastes text where you were, `Alt+1` only copies,
   `Shift+Delete` takes it out of the box everywhere. What arrives from another device
   shows as a notification: click it to open the link (or copy the text, or open the file).
