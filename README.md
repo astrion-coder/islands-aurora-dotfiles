@@ -557,17 +557,26 @@ is for it, tried in this order (if the printer turns one down, the next is tried
 
 The first printer added becomes the default. They show in the print dialog of every app
 (`Ctrl+P`), and in *Print Settings* in the launcher, for changing them, checking their
-queues, or adding one by hand. Some drivers are only in the AUR (Brother's `brlaser`,
+queues, or adding one by hand. A printer that prints driverless also shows in the print
+dialog on its own whenever you're on its network, even one that was never added.
+
+**No internet needed on the printer's network.** A printer's own network (its Wi-Fi, or
+an office network just for printers) often has no internet. Only installing needs it, and
+`install.sh` installs the print system and every driver along with the rest. After that,
+adding a printer never goes online: connect to its network and run the setup. Some drivers are only in the AUR (Brother's `brlaser`,
 Epson's `escpr`, Canon's own); those printers use one of the ways above instead, and
 nearly all of them work that way.
 
 - **A printer it didn't find then** (switched off, or on another network): connect to
-  its network and run the setup again; it adds the ones that are new and leaves the
-  others as they are:
+  its network and run the setup again (no internet needed); it adds the ones that are new
+  and leaves the others as they are. Finding several, it asks which to add:
   ```sh
   ~/islands-aurora-dotfiles/extras/printer-setup.sh     # (wherever you cloned the repo)
   ```
   It asks for your password, and offers a test page at the end.
+- **Installed before printing was part of it?** Then the print system isn't there yet:
+  run the setup once where there's internet, with `--no-printers` (it installs and sets
+  up only), then again on the printer's network. It only ever installs what's missing.
 - **Networks that hide printers:** big campus or office Wi-Fi often doesn't let printers
   announce themselves, so none are found. Give the printer's address instead, its IP
   (on its configuration report, printed from the printer's own menu, or in its settings

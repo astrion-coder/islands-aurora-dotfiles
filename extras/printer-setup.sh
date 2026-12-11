@@ -4,7 +4,13 @@
 # make. install.sh runs it (with --no-packages --no-test); run it again from the repo any
 # time, as your normal user, for printers it didn't find then. It asks for your password
 # for the system changes:
-#   extras/printer-setup.sh [--paper A4|Letter] [--address IP] [--no-packages] [--no-test]
+#   extras/printer-setup.sh [--paper A4|Letter] [--address IP] [--no-printers]
+#                           [--no-packages] [--no-test]
+# Installing needs internet, once; adding printers doesn't (printers' own networks often
+# have none). install.sh installs it all, so on a fresh install just connect to the
+# printer's network and run this. Otherwise: run it once where there's internet with
+# --no-printers (installs and sets up only), then again on the printer's network. It
+# only installs what's missing, so it never needs the internet after that.
 # Everything comes from the official Arch repositories (nothing from the AUR):
 #   cups                      the print system; with it, printing to most printers made in
 #                             the last ten years or so needs no driver at all (driverless:
@@ -22,8 +28,9 @@
 # finds that isn't set up yet, the best way there is for it: HP's own driver for an HP
 # printer it knows, else driverless if the printer can do it, else a driver made for that
 # model, else a generic PostScript or PCL driver if the printer speaks either (each tried
-# in turn, if the printer turns one down). The first becomes the default, on A4 paper
-# (--paper Letter for US Letter). Run it again any time, e.g. for a printer that was off.
+# in turn, if the printer turns one down; finding several, it asks which). The first
+# becomes the default, on A4 paper (--paper Letter for US Letter). Run it again any time,
+# e.g. for a printer that was off.
 # Some networks (big campus or office Wi-Fi) don't let printers be found this way: then
 # give the printer's address (its IP, on its configuration report, from the printer's own
 # menu) with --address; it's asked what it is, and added the same way.
@@ -32,6 +39,7 @@ set -euo pipefail
 paper=A4
 address=""
 packages=1
+printers=1
 test_page=1
 while [ $# -gt 0 ]; do
     case $1 in
@@ -39,7 +47,8 @@ while [ $# -gt 0 ]; do
         --address) address=${2:?--address needs an IP address}; shift ;;
         --no-packages) packages=0 ;;            # (install.sh: they're in packages.txt)
         --no-test) test_page=0 ;;               # (no question about a test page at the end)
-        -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+        --no-printers) printers=0 ;;            # (install and set up only: add them later)
+        -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 1 ;;
     esac
     shift
@@ -52,12 +61,16 @@ die()  { printf '\033[1;31merror: %s\033[0m\n' "$*" >&2; exit 1; }
 [ "$(id -u)" -ne 0 ] || die "run as your normal user (it asks for sudo when needed)"
 
 # ---------------------------------------------------------------- 1. packages
-if [ $packages = 1 ]; then
-    say "Installing CUPS, printer drivers and Print Settings (official repositories)"
-    sudo pacman -S --needed cups nss-mdns ipp-usb hplip gutenprint foomatic-db-engine foomatic-db \
-        foomatic-db-ppds foomatic-db-nonfree foomatic-db-nonfree-ppds system-config-printer
+# (only what's missing: once it's all there, no internet is needed)
+wanted=(cups nss-mdns ipp-usb hplip gutenprint foomatic-db-engine foomatic-db foomatic-db-ppds
+        foomatic-db-nonfree foomatic-db-nonfree-ppds system-config-printer)
+mapfile -t missing < <(pacman -T "${wanted[@]}" 2>/dev/null || true)
+if [ ${#missing[@]} -gt 0 ] && [ $packages = 1 ]; then
+    say "Installing the print system and printer drivers (official repositories): ${missing[*]}"
+    sudo pacman -S --needed "${missing[@]}" \
+        || die "couldn't install them. That needs internet (and an up-to-date system: sudo pacman -Syu): run this once on a network that has it, with --no-printers, then again on the printer's network, where no internet is needed."
 fi
-command -v lpadmin >/dev/null || die "CUPS isn't installed (run this without --no-packages)"
+command -v lpadmin >/dev/null || die "CUPS isn't installed: run this once on a network with internet, without --no-packages"
 
 # ---------------------------------------------------------------- 2. .local names
 # Network printers announce themselves as NAME.local: look those up over mDNS (Avahi)
@@ -119,6 +132,12 @@ fi
 say "Turning on Avahi and CUPS"
 sudo systemctl enable --now avahi-daemon.service cups.socket
 sudo systemctl start cups.service
+
+if [ $printers = 0 ]; then
+    say "Printing is set up. Now connect to the printer's network (no internet needed there) and run this again to add it"
+    echo "  (a printer that prints driverless may well be in the print dialog, Ctrl+P, already)"
+    exit 0
+fi
 
 # ---------------------------------------------------------------- 5. printers
 devices=$(mktemp)
@@ -278,6 +297,24 @@ for k, group in groups.items():
 PLAN
 )
 
+# Several found (a big network, say) and someone to ask: which?
+count=$(grep -c . <<<"$plan" || true)
+declined=0
+if [ "$count" -gt 1 ] && [ -t 0 ]; then
+    echo "  Found $count printers:"
+    i=0
+    while IFS=$'\t' read -r -a fields; do
+        i=$((i + 1))
+        echo "    $i) ${fields[1]}"
+    done <<<"$plan"
+    read -rp "  Add which? (numbers like 1 3, or all, or none; Enter: all) " pick
+    case ${pick,,} in
+        ""|all) ;;
+        none|n) plan="" declined=1 ;;
+        *) plan=$(awk -v pick=" $pick " 'index(pick, " " NR " ")' <<<"$plan") ;;
+    esac
+fi
+
 added=()
 while IFS=$'\t' read -r -a fields; do
     [ ${#fields[@]} -ge 3 ] || continue
@@ -296,7 +333,9 @@ while IFS=$'\t' read -r -a fields; do
 done <<<"$plan"
 
 if [ ${#added[@]} -eq 0 ]; then
-    if [ -n "$address" ]; then
+    if [ $declined = 1 ]; then
+        echo "  none added (run this again any time to add one)"
+    elif [ -n "$address" ]; then
         die "couldn't add the printer at $address: is it switched on, and is that its address? (Print Settings can add it too)"
     elif lpstat -v 2>/dev/null | grep -q .; then
         echo "  no new printers (the ones set up already:)"
